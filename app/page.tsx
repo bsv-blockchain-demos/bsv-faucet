@@ -22,7 +22,7 @@ const pillars = [
   {
     Icon: SlidersHorizontal,
     title: 'Fair limits',
-    body: 'Up to 10,000,000 satoshis per request with a 24-hour cooldown, so the faucet stays topped up for everyone.'
+    body: 'Up to 10,000,000 satoshis every 24 hours, in as many requests as you need, so the faucet stays topped up for everyone.'
   },
   {
     Icon: RefreshCw,
@@ -136,9 +136,9 @@ export default function LandingPage() {
           </div>
           <div className="grid max-w-[680px] grid-cols-3 gap-5 max-[620px]:grid-cols-1">
             {[
-              { figure: '10M', label: 'satoshis max per request' },
+              { figure: '10M', label: 'satoshis every 24 hours' },
               { figure: '~Instant', label: 'settlement on testnet' },
-              { figure: '24h', label: 'cooldown between requests' }
+              { figure: 'No wait', label: 'between requests within the limit' }
             ].map((s) => (
               <div key={s.label} className="border-t border-white/20 pt-4">
                 <div className="font-display text-[clamp(24px,3vw,32px)] font-semibold">

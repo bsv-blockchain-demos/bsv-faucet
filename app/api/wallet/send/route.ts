@@ -47,13 +47,25 @@ export async function POST(req: Request) {
   // The per-account daily limit below is the only brake on withdrawals. A
   // new wallet key costs nothing and gets a fresh limit, so a global daily
   // cap, a per-address limit, a captcha and a smaller first-day allowance for
-  // wallet accounts were considered and deliberately not built.
+  // wallet accounts were considered and deliberately not built. There is no
+  // cooldown between requests either: a user can claim as often as they like
+  // until the rolling 24-hour total reaches the limit.
 
   const { toAddress, amount } = await req.json();
 
   if (!toAddress || !amount) {
     return NextResponse.json(
       { error: 'toAddress and amount are required' },
+      { status: 400 }
+    );
+  }
+
+  // The limit check below adds this to the running total, so it has to be a
+  // real whole number: a string would be concatenated, and a negative or
+  // fractional amount would slip under the limit.
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return NextResponse.json(
+      { error: 'amount must be a whole number of satoshis' },
       { status: 400 }
     );
   }

@@ -90,6 +90,12 @@ export default function DashboardPage() {
     process.env.NEXT_PUBLIC_MAX_DAILY_WITHDRAWAL || '1000000'
   );
 
+  // What is left of the rolling 24-hour limit. There is no cooldown between
+  // requests: a user can claim as often as they like until this reaches zero,
+  // and the send route enforces the same limit.
+  const remainingAllowance = Math.max(0, MAX_DAILY_WITHDRAWAL - totalWithdrawn);
+  const limitReached = remainingAllowance <= 0;
+
   const [adminWalletAddress, setAdminWalletAddress] = useState('');
 
   // The treasury WIF is server-only. Fetch the derived public address instead
@@ -148,7 +154,8 @@ export default function DashboardPage() {
         }
         setTransactions(transactionsData);
         setRemainingTime(remainingData.remainingTime ?? 0);
-        setTotalWithdrawn(remainingData.totalAmountWithdrawn ?? 0);
+        // The API sends the total as a string.
+        setTotalWithdrawn(Number(remainingData.totalAmountWithdrawn ?? 0));
       } catch (error) {
         console.error('Error fetching data:', error);
         toast({
@@ -183,14 +190,11 @@ export default function DashboardPage() {
   const validateForm = () => {
     if (!user) return 'You must be logged in to request BSV';
     if (!isValidBSVAddress(address)) return 'Invalid BSV testnet address';
-    if (
-      !amount ||
-      parseInt(amount) <= 0 ||
-      parseInt(amount) > MAX_DAILY_WITHDRAWAL
-    )
-      return `Invalid amount (max ${MAX_DAILY_WITHDRAWAL.toLocaleString()} satoshis)`;
-    if (remainingTime > 0)
-      return 'Please wait for the cooldown period to end for this address';
+    if (limitReached)
+      return 'You have used your daily limit. Some of it frees up 24 hours after each withdrawal.';
+    if (!amount || parseInt(amount) <= 0) return 'Enter an amount in satoshis';
+    if (parseInt(amount) > remainingAllowance)
+      return `Amount is more than the ${remainingAllowance.toLocaleString()} satoshis left of your daily limit`;
     return null;
   };
 
@@ -226,19 +230,26 @@ export default function DashboardPage() {
         throw new Error(errorData.error || 'Failed to send transaction');
       }
 
-      const { txid, remainingTime: newRemainingTime } = await response.json();
+      const { txid } = await response.json();
 
       setSuccess(
         `Successfully sent ${Number(amount).toLocaleString()} satoshis to ${address}. TxID: ${txid}`
       );
 
-      setRemainingTime(newRemainingTime);
+      // Refresh data after successful transaction, including the allowance,
+      // so the amount left is right for the next request straight away.
+      const [balanceResponse, transactionsResponse, remainingTimeResponse] =
+        await Promise.all([
+          fetch('/api/wallet/balance'),
+          fetch(`/api/transactions/users`),
+          fetch(`/api/users/remaining-time?userId=${user?.id}`)
+        ]);
 
-      // Refresh data after successful transaction
-      const [balanceResponse, transactionsResponse] = await Promise.all([
-        fetch('/api/wallet/balance'),
-        fetch(`/api/transactions/users`)
-      ]);
+      if (remainingTimeResponse.ok) {
+        const remainingData = await remainingTimeResponse.json();
+        setRemainingTime(remainingData.remainingTime ?? 0);
+        setTotalWithdrawn(Number(remainingData.totalAmountWithdrawn ?? 0));
+      }
 
       if (balanceResponse.ok) {
         const balanceData = await balanceResponse.json();
@@ -310,10 +321,11 @@ export default function DashboardPage() {
           loading={isLoading}
         />
         <MetricTile
-          label="Withdrawn today"
+          label="Withdrawn in the last 24 hours"
           value={totalWithdrawn}
           unit="sat"
           loading={isLoading}
+          note={`${remainingAllowance.toLocaleString()} sat left to request`}
         />
         <div className="lift rounded-2xl border bg-card p-[22px]">
           <div className="mb-2.5 text-[13px] font-medium text-muted-foreground">
@@ -334,7 +346,8 @@ export default function DashboardPage() {
             Request testnet BSV
           </h2>
           <p className="mb-5 mt-0.5 text-sm text-muted-foreground">
-            Tokens are sent to the address you provide.
+            Tokens are sent to the address you provide. Request as often as
+            you need until your daily limit is used up.
           </p>
           <div className="flex flex-col gap-3.5">
             <div>
@@ -349,7 +362,7 @@ export default function DashboardPage() {
             </div>
             <div>
               <label className="mb-[7px] block text-[13px] font-medium">
-                Amount (max {MAX_DAILY_WITHDRAWAL.toLocaleString()} sat)
+                Amount (max {remainingAllowance.toLocaleString()} sat)
               </label>
               <Input
                 type="text"
@@ -360,12 +373,14 @@ export default function DashboardPage() {
               />
             </div>
 
-            {totalWithdrawn > MAX_DAILY_WITHDRAWAL && (
+            {limitReached && (
               <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
                 <Timer className="h-4 w-4 shrink-0" />
                 <span>
-                  Next request available for this address in{' '}
-                  {formatTimeRemaining(remainingTime)}
+                  Daily limit used up.
+                  {remainingTime > 0
+                    ? ` More becomes available in ${formatTimeRemaining(remainingTime)}`
+                    : ' More becomes available 24 hours after each withdrawal.'}
                 </span>
               </div>
             )}
@@ -373,7 +388,7 @@ export default function DashboardPage() {
             <Button
               className="shine-loop mt-1 h-[50px] w-full text-base"
               onClick={handleRequest}
-              disabled={totalWithdrawn > MAX_DAILY_WITHDRAWAL || isLoading}
+              disabled={limitReached || isLoading}
             >
               {isLoading ? 'Requesting…' : 'Request BSV'}
             </Button>
@@ -421,10 +436,11 @@ export default function DashboardPage() {
               Request limits
             </h2>
             <LimitRow
-              label="Max per request"
+              label="Daily limit"
               value={`${MAX_DAILY_WITHDRAWAL.toLocaleString()} sat`}
             />
-            <LimitRow label="Cooldown" value="24 hours" />
+            <LimitRow label="Requests" value="Any number within the limit" />
+            <LimitRow label="Limit window" value="Rolling 24 hours" />
             <div className="flex items-center justify-between py-3 text-sm">
               <span className="text-muted-foreground">Network</span>
               <Badge variant="muted">BSV Testnet</Badge>

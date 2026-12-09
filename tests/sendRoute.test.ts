@@ -39,7 +39,7 @@ const row = (authMethod: 'email' | 'wallet') => ({
   identityKey: authMethod === 'wallet' ? '02' + 'ab'.repeat(32) : null
 });
 
-const send = (amount: number) =>
+const send = (amount: unknown) =>
   POST(
     new Request('http://localhost/api/wallet/send', {
       method: 'POST',
@@ -96,6 +96,32 @@ describe('POST /api/wallet/send', () => {
     expect((await res.json()).txid).toBe('txid_1');
     expect(mocks.createAndSendTransaction).toHaveBeenCalledTimes(1);
   });
+
+  it('sends a further request the same day while it fits in the daily limit', async () => {
+    mocks.currentUser.mockResolvedValue(clerkUser(true));
+    mocks.findUnique.mockResolvedValue(row('email'));
+    mocks.findMany.mockResolvedValue([{ amount: BigInt(100_000) }]);
+
+    const res = await send(DAILY_LIMIT - 100_000);
+
+    expect(res.status).toBe(200);
+    expect(mocks.createAndSendTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  // A string would be concatenated onto the running total rather than added,
+  // and a negative or fractional amount would slip under the limit check.
+  it.each([['a string', '1000'], ['a negative number', -1000], ['a fraction', 10.5]])(
+    'refuses %s as the amount and broadcasts nothing',
+    async (_, amount) => {
+      mocks.currentUser.mockResolvedValue(clerkUser(true));
+      mocks.findUnique.mockResolvedValue(row('email'));
+
+      const res = await send(amount);
+
+      expect(res.status).toBe(400);
+      expect(mocks.createAndSendTransaction).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     ['email', clerkUser(true), row('email')],

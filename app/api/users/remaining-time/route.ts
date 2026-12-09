@@ -1,10 +1,11 @@
-import { PrismaClient } from '@/prisma/generated/client';
+import { prisma } from '@/lib/prisma';
 import { NextResponse } from 'next/server';
 
-const prisma = new PrismaClient();
-const MAX_DAILY_WITHDRAWAL = parseInt(
-  process.env.NEXT_PUBLIC_MAX_DAILY_WITHDRAWAL || '1000000'
-);
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Reports how much of the rolling 24-hour limit a user has left. There is no
+// cooldown between requests: a user can claim as often as they like until the
+// limit is used up, and the send route is what enforces it.
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const userId = searchParams.get('userId');
@@ -13,67 +14,51 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'userId is required' }, { status: 400 });
   }
 
+  const dailyLimit = parseInt(
+    process.env.NEXT_PUBLIC_MAX_DAILY_WITHDRAWAL || '1000000'
+  );
+
   try {
-    const last24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-    const lastTransaction = await prisma.transaction.findFirst({
+    const withdrawals = await prisma.transaction.findMany({
       where: {
-        userId: userId,
-        date: {
-          gte: last24Hours,
-        },
+        userId,
         txType: 'withdraw',
+        date: { gte: new Date(Date.now() - WINDOW_MS) }
       },
-      orderBy: {
-        date: 'desc',
-      },
-      select: {
-        date: true,
-        amount: true,
-      },
+      orderBy: { date: 'asc' },
+      select: { date: true, amount: true }
     });
 
-    const totalWithdrawn = await prisma.transaction.aggregate({
-      where: {
-        userId: userId,
-        date: {
-          gte: last24Hours,
-        },
-        txType: 'withdraw',
-      },
-      _sum: {
-        amount: true,
-      },
-    });
+    const totalWithdrawn = withdrawals.reduce(
+      (sum, tx) => sum + Number(tx.amount),
+      0
+    );
+    const remainingAllowance = Math.max(0, dailyLimit - totalWithdrawn);
+    const limitExceeded = remainingAllowance <= 0;
 
-    const totalAmountWithdrawn = totalWithdrawn._sum.amount || 0;
-
-    // Convert BigInt to string if it's a BigInt
-    const totalAmountWithdrawnStr = totalAmountWithdrawn.toString();
-
-    const hasReachedLimit = Number(totalAmountWithdrawnStr) >= MAX_DAILY_WITHDRAWAL;
-
-    let remainingTime = 0;
-    if (lastTransaction) {
-      remainingTime = Math.max(0, 24 * 60 * 60 * 1000 - (Date.now() - lastTransaction.date.getTime()));
-    }
+    // Only a user who has used up the limit has to wait, and they wait for
+    // the oldest withdrawal to leave the window, because that is when some
+    // allowance comes back. Counting from the latest one would overstate it.
+    const remainingTime =
+      limitExceeded && withdrawals.length > 0
+        ? Math.max(0, WINDOW_MS - (Date.now() - withdrawals[0].date.getTime()))
+        : 0;
 
     return NextResponse.json({
       remainingTime,
-      totalAmountWithdrawn: totalAmountWithdrawnStr, // Return as string
-      limitExceeded: hasReachedLimit,
-      message: hasReachedLimit
-        ? 'You have reached your maximum daily withdrawal limit of 100,000'
-        : 'You can make a withdrawal now',
+      // A string, as it was when this was a BigInt sum.
+      totalAmountWithdrawn: totalWithdrawn.toString(),
+      remainingAllowance,
+      limitExceeded,
+      message: limitExceeded
+        ? `You have reached your daily withdrawal limit of ${dailyLimit.toLocaleString('en-US')} satoshis`
+        : 'You can make a withdrawal now'
     });
-    
   } catch (error) {
     console.error('Error fetching remaining time:', error);
     return NextResponse.json(
       { error: 'Error fetching remaining time' },
       { status: 500 }
     );
-  } finally {
-    await prisma.$disconnect();
   }
 }
