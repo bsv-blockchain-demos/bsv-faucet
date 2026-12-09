@@ -5,6 +5,7 @@ declare global {
       readonly NODE_ENV: 'development' | 'production' | 'test';
       // private
       readonly POSTGRES_PRISMA_URL: string;
+      readonly POSTGRES_URL_NON_POOLING: string;
       readonly CLERK_SECRET_KEY: string;
       readonly WEBHOOK_SECRET: string;
       // Treasury wallet private key (WIF). Server-only.

@@ -31,7 +31,8 @@ Fill in these values in `.env.local`:
 
 | Variable                            | Purpose                                                                                       |
 | ----------------------------------- | --------------------------------------------------------------------------------------------- |
-| `POSTGRES_PRISMA_URL`               | PostgreSQL connection string for the app and migrations.                                      |
+| `POSTGRES_PRISMA_URL`               | PostgreSQL connection string for the app. May be a pooled connection.                         |
+| `POSTGRES_URL_NON_POOLING`          | Direct PostgreSQL connection string, used by Prisma for migrations.                           |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Publishable key from your Clerk application.                                                  |
 | `CLERK_SECRET_KEY`                  | Secret key from the same Clerk application.                                                   |
 | `WEBHOOK_SECRET`                    | Clerk webhook signing secret, configured in step 4.                                           |

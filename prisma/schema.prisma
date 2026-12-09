@@ -4,8 +4,13 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("POSTGRES_PRISMA_URL")
+  provider  = "postgresql"
+  url       = env("POSTGRES_PRISMA_URL")
+  // Migrations take a session-level advisory lock, which a connection pooler
+  // can leave held after the migration ends, so the next deploy times out
+  // waiting for it. The CLI uses this direct connection instead; the app
+  // still queries through the pooled url above.
+  directUrl = env("POSTGRES_URL_NON_POOLING")
 }
 
 model User {
